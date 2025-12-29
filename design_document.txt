@@ -1,0 +1,515 @@
+# Design Document: Legal Case Management System
+
+## Overview
+
+The Legal Case Management System is a comprehensive web application that facilitates the entire legal case workflow from initial user consultation through court filing. The system employs a microservices architecture with specialized agents handling different aspects of the legal process, unified through a real-time chat interface.
+
+The system serves three primary user types: users seeking legal assistance, lawyers providing professional services, and administrative/judicial agents managing the approval and filing processes. All interactions flow through a centralized chat interface that integrates with various specialized agents to provide a seamless experience.
+
+## Architecture
+
+### High-Level Architecture
+
+```mermaid
+graph TB
+    subgraph "Frontend Layer"
+        UI[React Web Application]
+        Chat[Chat Interface Component]
+        Dashboard[Dashboard Component]
+        Auth[Authentication Component]
+    end
+    
+    subgraph "API Gateway Layer"
+        Gateway[Express.js API Gateway]
+    end
+    
+    subgraph "Microservices Layer"
+        PCR[PCR Agent Service]
+        LDAP[LDAP Agent Service]
+        LRM[LRM Agent Service]
+        CIP[CIP Agent Service]
+        LRR[LRR Agent Service]
+        Admin[Administrative Service]
+        Judge[Judge Service]
+    end
+    
+    subgraph "Core Services"
+        Auth_Service[Authentication Service]
+        Case_Service[Case Management Service]
+        Document_Service[Document Storage Service]
+        Notification_Service[Notification Service]
+        Chat_Service[Real-time Chat Service]
+    end
+    
+    subgraph "Data Layer"
+        MongoDB[(MongoDB)]
+        FileStorage[(File Storage)]
+        Redis[(Redis Cache)]
+    end
+    
+    UI --> Gateway
+    Gateway --> PCR
+    Gateway --> LDAP
+    Gateway --> LRM
+    Gateway --> CIP
+    Gateway --> LRR
+    Gateway --> Admin
+    Gateway --> Judge
+    Gateway --> Auth_Service
+    Gateway --> Case_Service
+    Gateway --> Document_Service
+    Gateway --> Notification_Service
+    Gateway --> Chat_Service
+    
+    PCR --> MongoDB
+    LDAP --> MongoDB
+    LRM --> MongoDB
+    CIP --> MongoDB
+    LRR --> MongoDB
+    Admin --> MongoDB
+    Judge --> MongoDB
+    Auth_Service --> MongoDB
+    Case_Service --> MongoDB
+    Document_Service --> FileStorage
+    Notification_Service --> Redis
+    Chat_Service --> Redis
+```
+
+### Technology Stack
+
+- **Frontend**: React.js with TypeScript for type safety
+- **Backend**: Node.js with Express.js framework
+- **Database**: MongoDB for document storage and flexibility
+- **File Storage**: AWS S3 or similar for document storage
+- **Cache/Real-time**: Redis for session management and real-time features
+- **Authentication**: JWT-based authentication with refresh tokens
+- **Communication**: WebSocket for real-time chat, REST APIs for other operations
+
+## Components and Interfaces
+
+### Frontend Components
+
+#### Chat Interface Component
+```typescript
+interface ChatMessage {
+  id: string;
+  caseId: string;
+  senderId: string;
+  senderType: 'user' | 'lawyer' | 'agent';
+  content: string;
+  attachments?: FileAttachment[];
+  timestamp: Date;
+  messageType: 'text' | 'document' | 'system';
+}
+
+interface ChatInterfaceProps {
+  caseId: string;
+  currentUser: User;
+  onMessageSend: (message: string, attachments?: File[]) => void;
+  onDocumentUpload: (files: File[]) => void;
+}
+```
+
+#### Dashboard Component
+```typescript
+interface CaseStatus {
+  id: string;
+  title: string;
+  status: 'draft' | 'lawyer_assigned' | 'under_review' | 'objection_raised' | 'accepted' | 'filed';
+  assignedLawyer?: Lawyer;
+  caseNumber?: string;
+  hearingDate?: Date;
+  lastUpdated: Date;
+  objections?: string[];
+}
+
+interface DashboardProps {
+  cases: CaseStatus[];
+  userType: 'user' | 'lawyer' | 'admin';
+  onCaseSelect: (caseId: string) => void;
+}
+```
+
+### Backend Services
+
+#### Case Management Service
+```typescript
+interface Case {
+  id: string;
+  userId: string;
+  title: string;
+  description: string;
+  status: CaseStatus;
+  documents: Document[];
+  assignedLawyerId?: string;
+  caseNumber?: string;
+  hearingDate?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+  objections?: Objection[];
+}
+
+interface CaseService {
+  createCase(userId: string, details: CaseDetails): Promise<Case>;
+  updateCaseStatus(caseId: string, status: CaseStatus): Promise<void>;
+  assignLawyer(caseId: string, lawyerId: string): Promise<void>;
+  addObjection(caseId: string, objection: Objection): Promise<void>;
+  getCasesByUser(userId: string): Promise<Case[]>;
+  getCasesByLawyer(lawyerId: string): Promise<Case[]>;
+}
+```
+
+#### Agent Services Interface
+```typescript
+interface AgentResponse {
+  success: boolean;
+  data?: any;
+  message?: string;
+  nextAction?: string;
+}
+
+interface PCRAgent {
+  collectCaseDetails(caseId: string, userInput: string): Promise<AgentResponse>;
+  generatePetitionDraft(caseId: string): Promise<AgentResponse>;
+  incorporateCorrections(caseId: string, objections: string[]): Promise<AgentResponse>;
+}
+
+interface LDAPAgent {
+  analyzeDocuments(caseId: string): Promise<AgentResponse>;
+  identifyRisks(caseId: string): Promise<AgentResponse>;
+  findMissingInformation(caseId: string): Promise<AgentResponse>;
+}
+
+interface LRMAgent {
+  findMatchingLawyers(caseId: string): Promise<Lawyer[]>;
+  notifyLawyers(lawyerIds: string[], caseId: string): Promise<void>;
+  handleLawyerResponses(caseId: string, responses: LawyerResponse[]): Promise<void>;
+}
+```
+
+### Authentication and Authorization
+
+```typescript
+interface User {
+  id: string;
+  email: string;
+  userType: 'user' | 'lawyer' | 'admin' | 'judge';
+  profile: UserProfile | LawyerProfile;
+  createdAt: Date;
+}
+
+interface AuthService {
+  login(email: string, password: string): Promise<AuthResult>;
+  refreshToken(refreshToken: string): Promise<AuthResult>;
+  logout(userId: string): Promise<void>;
+  validateToken(token: string): Promise<User>;
+}
+
+interface AuthResult {
+  accessToken: string;
+  refreshToken: string;
+  user: User;
+  expiresIn: number;
+}
+```
+
+## Data Models
+
+### Core Entities
+
+#### Case Entity
+```typescript
+interface Case {
+  _id: ObjectId;
+  userId: ObjectId;
+  title: string;
+  description: string;
+  status: 'created' | 'draft_generated' | 'lawyer_assigned' | 'under_review' | 'objection_raised' | 'accepted' | 'filed';
+  documents: ObjectId[];
+  petitionDraft?: string;
+  assignedLawyerId?: ObjectId;
+  caseNumber?: string;
+  hearingDate?: Date;
+  objections: Objection[];
+  agentInteractions: AgentInteraction[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+```
+
+#### User Entity
+```typescript
+interface User {
+  _id: ObjectId;
+  email: string;
+  passwordHash: string;
+  userType: 'user' | 'lawyer' | 'admin' | 'judge';
+  profile: {
+    firstName: string;
+    lastName: string;
+    phone?: string;
+    address?: Address;
+    specialization?: string[]; // For lawyers
+    barNumber?: string; // For lawyers
+    courtAssignments?: string[]; // For judges
+  };
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+```
+
+#### Document Entity
+```typescript
+interface Document {
+  _id: ObjectId;
+  caseId: ObjectId;
+  uploadedBy: ObjectId;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  storageUrl: string;
+  uploadedAt: Date;
+  analysisResults?: DocumentAnalysis;
+}
+```
+
+#### Chat Message Entity
+```typescript
+interface ChatMessage {
+  _id: ObjectId;
+  caseId: ObjectId;
+  senderId: ObjectId;
+  senderType: 'user' | 'lawyer' | 'agent';
+  agentType?: 'PCR' | 'LDAP' | 'LRM' | 'CIP' | 'LRR';
+  content: string;
+  attachments: ObjectId[];
+  messageType: 'text' | 'document' | 'system' | 'agent_response';
+  timestamp: Date;
+  isRead: boolean;
+}
+```
+
+### Workflow State Management
+
+```typescript
+interface WorkflowState {
+  caseId: ObjectId;
+  currentStage: 'intake' | 'drafting' | 'lawyer_matching' | 'lawyer_review' | 'admin_review' | 'court_filing';
+  stageData: {
+    [key: string]: any;
+  };
+  nextActions: string[];
+  blockers?: string[];
+  updatedAt: Date;
+}
+```
+
+## Correctness Properties
+
+*A property is a characteristic or behavior that should hold true across all valid executions of a system—essentially, a formal statement about what the system should do. Properties serve as the bridge between human-readable specifications and machine-verifiable correctness guarantees.*
+
+Before defining the correctness properties, I need to analyze the acceptance criteria to determine which ones are testable as properties.
+
+### Converting EARS to Properties
+
+Based on the prework analysis, I'll convert the testable acceptance criteria into universally quantified properties, consolidating redundant ones:
+
+**Property 1: Role-based Authentication**
+*For any* valid user credentials with a specific role (user, lawyer, admin, judge), authentication should succeed and grant access to the appropriate interface for that role
+**Validates: Requirements 1.1, 1.2**
+
+**Property 2: Invalid Credential Rejection**
+*For any* invalid credentials, the system should reject authentication and return an appropriate error message
+**Validates: Requirements 1.3**
+
+**Property 3: Session Security Maintenance**
+*For any* authenticated user, the system should maintain secure session management including creation, validation, and proper expiration
+**Validates: Requirements 1.4**
+
+**Property 4: Case Creation and Storage**
+*For any* case description provided by a user, the system should capture, store the details, and assign a unique case identifier
+**Validates: Requirements 2.1, 2.3**
+
+**Property 5: Document Management Round Trip**
+*For any* valid document uploaded to a case, the system should securely store it, associate it with the correct case, validate its format and security, and allow retrieval
+**Validates: Requirements 2.2, 2.4, 2.5**
+
+**Property 6: PCR Agent Workflow**
+*For any* created case, the PCR Agent should engage with the user, collect required details, generate a draft with all mandatory fields populated, and store all versions for audit
+**Validates: Requirements 3.1, 3.2, 3.3, 3.5**
+
+**Property 7: Objection Handling Round Trip**
+*For any* case with objections raised, the system should return it to PCR Agent for correction, incorporate the corrections, and regenerate the draft
+**Validates: Requirements 3.4**
+
+**Property 8: LDAP Agent On-Demand Analysis**
+*For any* user request for docume   nt analysis, the LDAP Agent should analyze documents, identify risks and missing information, and provide results in a consistent format, but only when explicitly requested
+**Validates: Requirements 4.1, 4.2, 4.3, 4.4, 4.5**
+
+**Property 9: Lawyer Matching and Notification**
+*For any* case ready for lawyer assignment, the LRM Agent should analyze requirements, match with suitable lawyers considering specialization and availability, notify matched lawyers, and track their responses
+**Validates: Requirements 5.1, 5.2, 5.3, 5.4**
+
+**Property 10: Multiple Lawyer Selection Handling**
+*For any* case with multiple lawyer responses, the system should handle the selection process without creating duplicate assignments
+**Validates: Requirements 5.5, 6.4, 6.5**
+
+**Property 11: Case Assignment Workflow**
+*For any* lawyer acceptance, the CIP Agent should record the acceptance, assign the case, notify the user, and update the case status
+**Validates: Requirements 6.1, 6.2, 6.3**
+
+**Property 12: Legal Research Provision**
+*For any* lawyer assigned to a case, the LRR Agent should provide relevant statutes and precedents, retrieve related judgments, organize references by relevance, and maintain a searchable database
+**Validates: Requirements 7.1, 7.2, 7.3, 7.5**
+
+**Property 13: Reference Updates with Case Evolution**
+*For any* case that evolves or changes, the LRR Agent should update the provided legal references to remain current and relevant
+**Validates: Requirements 7.4**
+
+**Property 14: Lawyer Workspace Functionality**
+*For any* lawyer accessing their workspace, the system should display assigned cases with current drafts, provide editing tools, track all changes for audit, and enable chat collaboration with users
+**Validates: Requirements 8.1, 8.2, 8.4, 8.5**
+
+**Property 15: Petition Finalization Status Update**
+*For any* petition finalized by a lawyer, the system should mark it as ready for administrative review
+**Validates: Requirements 8.3**
+
+**Property 16: Administrative Review Process**
+*For any* finalized petition, the Administrative Agent should review it and have the ability to mark it as Accepted, Rejected, or Objection Raised, maintaining records of all decisions
+**Validates: Requirements 9.1, 9.2, 9.5**
+
+**Property 17: Objection Display and Case Return**
+*For any* case with objections raised, the system should display objections on the user dashboard and return the case to PCR Agent for correction
+**Validates: Requirements 9.3, 9.4**
+
+**Property 18: Court Filing and Case Assignment**
+*For any* petition receiving final administrative acceptance, the system should mark it as filed, assign a unique case number, schedule hearing dates, generate official documentation, and notify all parties
+**Validates: Requirements 10.1, 10.2, 10.3, 10.4, 10.5**
+
+**Property 19: Dashboard Comprehensive Display**
+*For any* user or lawyer, the dashboard should display current status for all associated cases, show case numbers and hearing details after acceptance, display objections and required actions, and provide chronological activity history
+**Validates: Requirements 11.1, 11.3, 11.4, 11.5**
+
+**Property 20: Real-time Dashboard Updates**
+*For any* case status change, the dashboard should update in real-time and send notifications for critical changes
+**Validates: Requirements 11.2, 11.6**
+
+**Property 21: Chat Interface Comprehensive Functionality**
+*For any* user interaction, the chat interface should serve as the primary communication channel, support real-time messaging between all parties, maintain conversation history, support file sharing, and integrate seamlessly with all agent functionalities
+**Validates: Requirements 12.1, 12.2, 12.3, 12.4, 12.5**
+
+## Error Handling
+
+### Error Categories and Responses
+
+#### Authentication Errors
+- **Invalid Credentials**: Return 401 with clear error message
+- **Expired Sessions**: Return 401 and redirect to login
+- **Insufficient Permissions**: Return 403 with role-specific message
+
+#### Case Management Errors
+- **Invalid Case Data**: Return 400 with validation details
+- **Case Not Found**: Return 404 with case ID reference
+- **Duplicate Case Assignment**: Return 409 with conflict details
+
+#### Document Processing Errors
+- **Unsupported File Format**: Return 400 with supported formats list
+- **File Size Exceeded**: Return 413 with size limits
+- **Virus Detection**: Return 400 with security warning
+- **Storage Failures**: Return 500 with retry instructions
+
+#### Agent Processing Errors
+- **Agent Unavailable**: Return 503 with retry timing
+- **Processing Timeout**: Return 408 with status check instructions
+- **Invalid Agent Response**: Return 500 with support contact
+
+#### Database and External Service Errors
+- **Database Connection**: Implement circuit breaker pattern
+- **External API Failures**: Implement retry with exponential backoff
+- **Data Consistency Issues**: Implement transaction rollback
+
+### Error Recovery Strategies
+
+#### Graceful Degradation
+- Chat interface continues working even if agents are unavailable
+- Dashboard shows cached data when real-time updates fail
+- Document viewing works even if analysis features are down
+
+#### Retry Mechanisms
+- Automatic retry for transient failures (network, temporary service unavailability)
+- Exponential backoff for external service calls
+- Manual retry options for user-initiated actions
+
+#### Data Integrity Protection
+- Transaction boundaries around critical operations
+- Audit logging for all state changes
+- Backup and recovery procedures for data loss scenarios
+
+## Testing Strategy
+
+### Dual Testing Approach
+
+The system will employ both unit testing and property-based testing to ensure comprehensive coverage:
+
+**Unit Tests**: Focus on specific examples, edge cases, and error conditions
+- Authentication flows with specific credential combinations
+- Document upload with various file types and sizes
+- Agent responses to specific case scenarios
+- Database operations with known data sets
+- Integration points between services
+
+**Property-Based Tests**: Verify universal properties across all inputs using fast-check library
+- Generate random valid/invalid credentials for authentication testing
+- Create random case data to verify storage and retrieval consistency
+- Generate various document types and sizes to test upload handling
+- Create random agent interaction scenarios to verify workflow consistency
+- Test dashboard updates with random case status changes
+
+### Property-Based Testing Configuration
+
+- **Library**: fast-check for TypeScript/JavaScript property-based testing
+- **Test Iterations**: Minimum 100 iterations per property test
+- **Test Tagging**: Each property test tagged with format: **Feature: legal-case-management, Property {number}: {property_text}**
+- **Coverage**: Each correctness property implemented as a single property-based test
+
+### Testing Framework Integration
+
+```typescript
+// Example property test structure
+import fc from 'fast-check';
+
+describe('Legal Case Management Properties', () => {
+  it('Property 1: Role-based Authentication', () => {
+    // Feature: legal-case-management, Property 1: Role-based Authentication
+    fc.assert(fc.property(
+      fc.record({
+        email: fc.emailAddress(),
+        password: fc.string({ minLength: 8 }),
+        role: fc.constantFrom('user', 'lawyer', 'admin', 'judge')
+      }),
+      async (credentials) => {
+        const result = await authService.authenticate(credentials);
+        expect(result.success).toBe(true);
+        expect(result.user.userType).toBe(credentials.role);
+        expect(result.accessToken).toBeDefined();
+      }
+    ), { numRuns: 100 });
+  });
+});
+```
+
+### Integration Testing Strategy
+
+- **End-to-End Workflows**: Test complete case lifecycle from creation to filing
+- **Cross-Service Communication**: Verify agent interactions and data consistency
+- **Real-time Features**: Test WebSocket connections and live updates
+- **Performance Testing**: Load testing for concurrent users and large document uploads
+- **Security Testing**: Penetration testing for authentication and data protection
+
+### Continuous Testing
+
+- **Pre-commit Hooks**: Run unit tests and linting before code commits
+- **CI/CD Pipeline**: Automated testing on pull requests and deployments
+- **Monitoring**: Production monitoring with alerting for critical failures
+- **Regression Testing**: Automated regression suite for major releases
